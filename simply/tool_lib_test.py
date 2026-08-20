@@ -19,6 +19,50 @@ from absl.testing import absltest
 from simply import tool_lib
 
 
+class IsAlsThrottledTest(absltest.TestCase):
+
+  def test_throttled_markers(self):
+    throttled_texts = [
+        'Error 429: Too Many Requests',
+        'The search API returned a rate limit exceeded error.',
+        'Quota exceeded for quota metric "search_query".',
+        'Request throttled. Please retry later.',
+        'rate_limit_exceeded',
+    ]
+    for text in throttled_texts:
+      self.assertTrue(
+          tool_lib.is_als_throttled(text), f'Expected throttled: {text}'
+      )
+
+  def test_non_throttled_text(self):
+    non_throttled_texts = [
+        '',
+        'The capital of France is Paris.',
+        '```research_result\n# Paris\nParis is the capital of France.\n```',
+    ]
+    for text in non_throttled_texts:
+      self.assertFalse(
+          tool_lib.is_als_throttled(text), f'Expected not throttled: {text}'
+      )
+
+  def test_sampling_output_tool_use_is_throttled(self):
+    so = tool_lib.SamplingOutputToolUse(
+        input_chunks=[],
+        input_token_ids=[1],
+        output_chunks=[],
+        output_token_ids=[2],
+        input_token_scores=[0.0],
+        output_token_scores=[0.0],
+        output_token_logprobs=[0.0],
+        is_truncated=False,
+        processed_input=tool_lib.sampling_lib.ProcessedInput(tokens=[1]),
+        answer_mask=[True],
+        turns=1,
+    )
+    self.assertFalse(so.is_throttled)
+    self.assertIsInstance(so.is_throttled, bool)
+
+
 class ToolLibTest(absltest.TestCase):
 
   def test_calculator_tool_executor(self):
