@@ -70,6 +70,31 @@ class ToolOutput:
   metadata: dict[str, Any] | None = None
 
 
+def is_als_throttled(output_text: str) -> bool:
+  """Returns whether the tool output indicates that the tool was throttled.
+
+  When a tool API is rate-limited, the returned text typically contains one of a
+  small set of standard throttling markers (e.g. an HTTP 429 or a "rate limit
+  exceeded" message). Samples whose tool calls were throttled produce no useful
+  supervision signal, so RL training excludes them via `filter_throttled`.
+
+  Note: The original helper was not included in the OSS release. This is a
+  conservative reconstruction based on the standard markers used by common
+  search/query APIs.
+  """
+  throttled_markers = (
+      'throttl',
+      'rate limit',
+      'rate_limit',
+      'rate-limit',
+      'too many request',
+      'quota exceeded',
+      '429',
+  )
+  lower_text = output_text.lower()
+  return any(marker in lower_text for marker in throttled_markers)
+
+
 @sampling_lib.SamplingRegistry.register
 @dataclasses.dataclass(frozen=True)
 class SamplingOutputToolUse(SamplingOutput):
@@ -220,6 +245,7 @@ class ToolExecutor:
     ]
     is_active_list = [True] * len(running_input_chunks_list)
     used_turns_list = [0] * len(running_input_chunks_list)
+    is_truncated_list = [False] * len(running_input_chunks_list)
 
     # Marker for multi-turn.
     assistant_start_marker = getattr(lm_format, "assistant_marker")
@@ -327,6 +353,8 @@ class ToolExecutor:
             cur_total_len + len(assistant_start_tokens) + 1
             >= cur_sampling_params.max_seq_len
         )
+        if sequence_is_full:
+          is_truncated_list[i] = True
         if not tool_text or num_turn >= max_turns - 1 or sequence_is_full:
           is_active_list[i] = False
 
@@ -367,7 +395,7 @@ class ToolExecutor:
       )
       logging.info("#Answer mask: %s", str(sum(answer_mask)))
       all_sampling_outputs.append(
-          SamplingOutputToolUse(  # pyrefly: ignore[missing-argument]
+          SamplingOutputToolUse(
               input_chunks=input_chunks,
               input_token_ids=input_token_ids,
               output_chunks=output_chunks,
@@ -375,6 +403,10 @@ class ToolExecutor:
               input_token_scores=np.zeros(len(input_token_ids) - 1).tolist(),
               output_token_scores=np.zeros(len(output_token_ids)).tolist(),
               output_token_logprobs=np.zeros(len(output_token_ids)).tolist(),
+              is_truncated=is_truncated_list[i],
+              processed_input=sampling_lib.ProcessedInput(
+                  tokens=input_token_ids
+              ),
               answer_mask=answer_mask,
               turns=used_turns_list[i],
           )
